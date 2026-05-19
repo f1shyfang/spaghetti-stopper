@@ -1,0 +1,21 @@
+# Upstream o1 Bridge org repos — tracked separately at github.com/o1-lab/*
+# When firmware modifications land, vendor the modified files into this repo
+# (e.g. into firmware/) rather than tracking esp32-starter as a submodule.
+bridge/
+esp32-starter/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+uv.lock
+
+# Secrets and runtime artifacts
+.env
+server/runs/*
+!server/runs/.gitkeep
+
+# Editor / OS junk
+.DS_Store
+.idea/
+.vscode/

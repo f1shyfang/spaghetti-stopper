@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>o1 Bridge — defect detector</title>
+<style>
+  :root {
+    --bg: #0e0f12;
+    --fg: #e7e8eb;
+    --muted: #8b8f98;
+    --card: #161821;
+    --card-border: #232634;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --warn: #fbbf24;
+    --accent: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+  header {
+    padding: 16px 24px; border-bottom: 1px solid var(--card-border);
+    display: flex; align-items: center; gap: 16px;
+  }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+  header .badges { margin-left: auto; display: flex; gap: 8px; }
+  .badge {
+    font-size: 11px; padding: 4px 8px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--card-border); color: var(--muted);
+  }
+  .badge.on { color: var(--ok); border-color: rgba(74,222,128,0.3); }
+  .badge.off { color: var(--muted); }
+  .badge.warn { color: var(--warn); border-color: rgba(251,191,36,0.3); }
+  main { padding: 24px; display: grid; gap: 24px; grid-template-columns: 1fr 1fr; max-width: 1400px; margin: 0 auto; }
+  .card {
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 12px; padding: 16px; overflow: hidden;
+  }
+  .card h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .latest-image {
+    width: 100%; aspect-ratio: 4/3; background: #000;
+    border-radius: 8px; object-fit: cover; display: block;
+  }
+  .latest-empty {
+    width: 100%; aspect-ratio: 4/3; background: #000;
+    border-radius: 8px; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 13px;
+  }
+  .verdict-card { display: flex; flex-direction: column; gap: 12px; }
+  .verdict-pill {
+    align-self: flex-start;
+    padding: 6px 14px; border-radius: 999px; font-weight: 600; font-size: 13px;
+  }
+  .verdict-pill.ok { background: rgba(74,222,128,0.12); color: var(--ok); }
+  .verdict-pill.bad { background: rgba(248,113,113,0.12); color: var(--bad); }
+  .verdict-pill.warn { background: rgba(251,191,36,0.12); color: var(--warn); }
+  .verdict-pill.idle { background: rgba(139,143,152,0.12); color: var(--muted); }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .reasoning { color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; }
+  .thumb {
+    aspect-ratio: 1; border-radius: 6px; overflow: hidden; position: relative;
+    background: #000; border: 2px solid transparent;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.defect { border-color: var(--bad); }
+  .thumb.ok { border-color: rgba(255,255,255,0.06); }
+  .thumb .ts { position: absolute; bottom: 2px; right: 4px; font-size: 10px; color: white; text-shadow: 0 0 2px black; }
+  footer { padding: 12px 24px; color: var(--muted); font-size: 12px; text-align: center; }
+  .full { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>o1 Bridge — defect detector</h1>
+  <div class="badges" id="badges"></div>
+</header>
+<main>
+  <section class="card">
+    <h2>Latest capture</h2>
+    <div id="latest-image-slot"><div class="latest-empty">no scans yet</div></div>
+  </section>
+  <section class="card verdict-card">
+    <h2>Verdict</h2>
+    <div id="verdict-slot"><span class="verdict-pill idle">awaiting first scan</span></div>
+    <dl class="kv" id="verdict-kv"></dl>
+    <div class="reasoning" id="verdict-reason"></div>
+    <div class="reasoning" id="verdict-actions"></div>
+  </section>
+  <section class="card full">
+    <h2>History</h2>
+    <div class="timeline" id="timeline"></div>
+  </section>
+</main>
+<footer>polling every 2s · latest verdict timestamps are local</footer>
+
+<script>
+const $ = (sel) => document.querySelector(sel);
+
+function fmtTs(ms) {
+  const d = new Date(ms);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function pillFor(verdict) {
+  if (!verdict) return ['idle', 'awaiting'];
+  if (verdict.kind === 'error') return ['warn', 'ERROR'];
+  if (verdict.defect) return ['bad', `DEFECT — ${verdict.kind}`];
+  return ['ok', 'OK'];
+}
+
+async function refresh() {
+  const [status, history] = await Promise.all([
+    fetch('/api/status').then(r => r.json()),
+    fetch('/api/history?limit=24').then(r => r.json()),
+  ]);
+
+  const badges = $('#badges');
+  badges.innerHTML = '';
+  const addBadge = (label, cls) => {
+    const el = document.createElement('span');
+    el.className = `badge ${cls}`;
+    el.textContent = label;
+    badges.appendChild(el);
+  };
+  addBadge(status.armed ? 'ARMED' : 'unarmed', status.armed ? 'warn' : 'off');
+  addBadge(`model: ${status.model}`, 'off');
+  addBadge(`bambu: ${status.bambu.connected ? 'live' : status.bambu.configured ? 'configured' : 'off'}`,
+    status.bambu.connected ? 'on' : 'off');
+  addBadge(`esp32: ${status.esp32_configured ? 'on' : 'off'}`, status.esp32_configured ? 'on' : 'off');
+  addBadge(`slack: ${status.slack_configured ? 'on' : 'off'}`, status.slack_configured ? 'on' : 'off');
+
+  const runs = history.runs || [];
+  const latest = runs[runs.length - 1];
+  const imgSlot = $('#latest-image-slot');
+  const verdictSlot = $('#verdict-slot');
+  const kv = $('#verdict-kv');
+  const reason = $('#verdict-reason');
+  const actions = $('#verdict-actions');
+
+  if (latest) {
+    imgSlot.innerHTML = `<img class="latest-image" src="${latest.image_url}?t=${latest.ts}" alt="" />`;
+    const [cls, label] = pillFor(latest.verdict);
+    verdictSlot.innerHTML = `<span class="verdict-pill ${cls}">${label}</span>`;
+    const v = latest.verdict || {};
+    kv.innerHTML = `
+      <dt>kind</dt><dd>${v.kind ?? '—'}</dd>
+      <dt>confidence</dt><dd>${v.confidence !== undefined ? (v.confidence * 100).toFixed(0) + '%' : '—'}</dd>
+      <dt>captured</dt><dd>${fmtTs(latest.ts)}</dd>
+    `;
+    reason.textContent = v.reasoning || '';
+    actions.textContent = Object.keys(latest.actions || {}).length
+      ? `actions: ${JSON.stringify(latest.actions)}`
+      : '';
+  }
+
+  const tl = $('#timeline');
+  tl.innerHTML = '';
+  runs.slice().reverse().forEach((r) => {
+    const isDefect = r.verdict?.defect;
+    const div = document.createElement('div');
+    div.className = `thumb ${isDefect ? 'defect' : 'ok'}`;
+    div.innerHTML = `<img src="${r.image_url}?t=${r.ts}" alt="" /><span class="ts">${fmtTs(r.ts)}</span>`;
+    tl.appendChild(div);
+  });
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

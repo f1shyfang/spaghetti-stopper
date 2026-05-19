@@ -1,0 +1,27 @@
+[project]
+name = "o1bridge-server"
+version = "0.1.0"
+description = "Defect-detection orchestrator for o1 Bridge: ESP32-CAM → OpenAI vision → Bambu LAN pause"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "openai>=1.40",
+    "python-dotenv>=1.0",
+    "httpx>=0.27",
+    "python-multipart>=0.0.9",
+    "jinja2>=3.1",
+    "paho-mqtt>=2.1",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+bambu = ["bambulabs-api>=2.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+include = ["app.py", "vision.py", "bambu.py", "alerter.py"]
